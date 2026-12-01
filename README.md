@@ -1,0 +1,2 @@
+# ai
+backup cadangan
